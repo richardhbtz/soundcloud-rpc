@@ -9,10 +9,9 @@ import {
     shell,
     components,
     type IpcMainEvent,
-    type Session,
 } from 'electron';
 import { ElectronBlocker, fullLists } from '@ghostery/adblocker-electron';
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, copyFileSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'fs';
 import fetch from 'cross-fetch';
 import { setupDarwinMenu } from './macos/menu';
 import { NotificationManager } from './notifications/notificationManager';
@@ -99,30 +98,9 @@ let memoryPressureHandlerRegistered = false;
 const devMode = process.argv.includes('--dev');
 const isMac = process.platform === 'darwin';
 
-// Authenticated writes (like, follow) fail when the request metadata does not
-// match the engine. Upstream issue #125 / PR #132: every interceptor and UA
-// override makes SoundCloud's device verification reject the write, while
-// playback still works. Let Chromium build its own identity.
-
-// Diagnose like failures: log the status of every track_likes request so a
-// reverted like leaves a trace in the app's userData folder.
-function logLikeRequests(session: Session): void {
-    const logFile = path.join(app.getPath('userData'), 'like-debug.log');
-    const write = (line: string) => {
-        try {
-            appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
-        } catch {
-            /* diagnostics must never break playback */
-        }
-    };
-    const filter = { urls: ['*://api-v2.soundcloud.com/users/*/track_likes/*'] };
-    session.webRequest.onCompleted(filter, (details) => {
-        write(`${details.method} ${details.statusCode} ${details.url}`);
-    });
-    session.webRequest.onErrorOccurred(filter, (details) => {
-        write(`${details.method} ERROR ${details.error} ${details.url}`);
-    });
-}
+// Never override the user agent or request headers: SoundCloud's bot protection
+// (DataDome) flags metadata that contradicts the real engine and blocks login,
+// likes and follows. Chromium builds its own identity.
 
 // DataDome challenges the like endpoint with 403 + captcha. Solving it in a
 // window that shares the app session sets the cookie that unblocks the like.
@@ -142,8 +120,10 @@ function openCaptchaWindow(url: string): void {
             session: contentView.webContents.session,
             contextIsolation: true,
             nodeIntegration: false,
+            sandbox: true,
         },
     });
+    captchaWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     captchaWindow.loadURL(url);
     captchaWindow.on('closed', () => {
         captchaWindow = null;
@@ -734,8 +714,6 @@ async function init() {
         return lastTrackInfo;
     });
 
-    // Configure session: no header interception, Chromium owns the request identity.
-    logLikeRequests(contentView.webContents.session);
 
     // Apply initial settings
     await proxyService.apply();
