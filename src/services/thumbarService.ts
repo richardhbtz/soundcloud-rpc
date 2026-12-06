@@ -34,24 +34,11 @@ export class ThumbarService {
                         .executeJavaScript(
                             `
                         (() => {
-                            const button =
-                                document.querySelector('.playbackSoundBadge__like') ||
-                                document.querySelector('.playbackSoundBadge .sc-button-like') ||
-                                document.querySelector('.sc-button-like');
-                            if (!button) return false;
-                            button.click();
-                            return true;
+                            document.querySelector('.playbackSoundBadge__like')?.click();
                         })();
                     `,
                         )
-                        .then((clicked: boolean) => {
-                            if (!clicked) {
-                                console.warn('Thumbar like click: like button not found in player');
-                            }
-                        })
-                        .catch((error: unknown) => {
-                            console.error('Thumbar like click failed:', error);
-                        });
+                        .catch(() => {});
                 },
             },
             {
@@ -73,7 +60,7 @@ export class ThumbarService {
                     mainWindow.webContents.executeJavaScript(`
                         document.querySelector('.playControl')?.click();
                     `);
-                    buttons[2].tooltip = isPlaying
+                    buttons[1].tooltip = isPlaying
                         ? this.translationService.translate('pause')
                         : this.translationService.translate('play');
                 },
