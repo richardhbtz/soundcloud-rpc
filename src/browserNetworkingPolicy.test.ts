@@ -9,13 +9,16 @@ const mainSource = readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8');
 // Chromium's request construction.
 describe('browser networking policy', () => {
     it.each([
-        ['per-view user agent override', /\.setUserAgent\s*\(/],
-        ['global user agent fallback', /userAgentFallback\s*=/],
+        ['hand-written user agent', /['"`]Mozilla\/5\.0/],
         ['manual User-Agent header', /['"]User-Agent['"]\s*:/i],
         ['manual client hints', /['"]sec-ch-ua(?:-mobile|-platform)?['"]\s*:/i],
         ['manual Fetch Metadata', /['"]Sec-Fetch-(?:Site|Mode|User|Dest)['"]\s*:/i],
         ['request header interceptor', /webRequest\.onBeforeSendHeaders\s*\(/],
     ])('does not contain a %s', (_description, pattern) => {
         expect(mainSource).not.toMatch(pattern);
+    });
+
+    it('derives the user agent from the engine instead of inventing one', () => {
+        expect(mainSource).toMatch(/stripAppTokensFromUserAgent\(\s*app\.userAgentFallback/);
     });
 });
