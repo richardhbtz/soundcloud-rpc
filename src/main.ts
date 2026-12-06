@@ -97,12 +97,38 @@ let isQuitting = false;
 let memoryPressureHandlerRegistered = false;
 const devMode = process.argv.includes('--dev');
 const isMac = process.platform === 'darwin';
-const globalUserAgent = isMac
-    ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-    : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
-const globalPlatformHint = isMac ? '"macOS"' : '"Windows"';
 
-app.userAgentFallback = globalUserAgent;
+// Never override the user agent or request headers: SoundCloud's bot protection
+// (DataDome) flags metadata that contradicts the real engine and blocks login,
+// likes and follows. Chromium builds its own identity.
+
+// DataDome challenges the like endpoint with 403 + captcha. Solving it in a
+// window that shares the app session sets the cookie that unblocks the like.
+let captchaWindow: BrowserWindow | null = null;
+
+function openCaptchaWindow(url: string): void {
+    if (captchaWindow && !captchaWindow.isDestroyed()) {
+        captchaWindow.focus();
+        return;
+    }
+    captchaWindow = new BrowserWindow({
+        width: 480,
+        height: 640,
+        autoHideMenuBar: true,
+        title: 'SoundCloud verification',
+        webPreferences: {
+            session: contentView.webContents.session,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+        },
+    });
+    captchaWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    captchaWindow.loadURL(url);
+    captchaWindow.on('closed', () => {
+        captchaWindow = null;
+    });
+}
 
 function applyMacMemoryOptimizations(): void {
     if (!isMac) return;
@@ -339,38 +365,6 @@ function createBrowserWindow(windowState: any): BrowserWindow {
             ...(isMac ? { spellcheck: false } : {}),
         },
         backgroundColor: isDarkTheme ? '#121212' : '#ffffff',
-    });
-
-    window.webContents.setUserAgent(globalUserAgent);
-
-    const session = window.webContents.session;
-    session.webRequest.onBeforeSendHeaders((details, callback) => {
-        // bypass header tampering for google &&& apple &&& cobalt endpoints
-        if (
-            details.url.includes('google') ||
-            details.url.includes('icloud') ||
-            details.url.includes('apple') ||
-            details.url.includes('cobalt')
-        ) {
-            callback({ requestHeaders: details.requestHeaders });
-            return;
-        }
-
-        const headers = {
-            ...details.requestHeaders,
-            'Accept-Language': 'en-US,en;q=0.9',
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-            'sec-ch-ua': '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
-            'sec-ch-ua-mobile': '?0',
-            'sec-ch-ua-platform': globalPlatformHint, // dynamically set platform hint based on OS
-            'Upgrade-Insecure-Requests': '1',
-            'User-Agent': globalUserAgent, // ensure all requests use same user agent
-            'Sec-Fetch-Site': 'none',
-            'Sec-Fetch-Mode': 'navigate',
-            'Sec-Fetch-User': '?1',
-            'Sec-Fetch-Dest': 'document',
-        };
-        callback({ requestHeaders: headers });
     });
 
     return window;
@@ -631,8 +625,6 @@ async function init() {
     });
     contentView.setAutoResize({ width: true, height: true });
 
-    contentView.webContents.setUserAgent(globalUserAgent);
-
     // Initialize services
     translationService = new TranslationService();
     themeService = new ThemeService(store);
@@ -722,35 +714,6 @@ async function init() {
         return lastTrackInfo;
     });
 
-    // Configure session
-    const session = contentView.webContents.session;
-    session.webRequest.onBeforeSendHeaders((details, callback) => {
-        // bypass header tampering for google &&& apple &&& cobalt endpoints
-        if (
-            details.url.includes('google') ||
-            details.url.includes('icloud') ||
-            details.url.includes('apple') ||
-            details.url.includes('cobalt')
-        ) {
-            callback({ requestHeaders: details.requestHeaders });
-            return;
-        }
-        const headers = {
-            ...details.requestHeaders,
-            'Accept-Language': 'en-US,en;q=0.9',
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-            'sec-ch-ua': '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
-            'sec-ch-ua-mobile': '?0',
-            'sec-ch-ua-platform': globalPlatformHint, // dynamically set platform hint based on OS
-            'Upgrade-Insecure-Requests': '1',
-            'User-Agent': globalUserAgent, // ensure all requests use the same user agent
-            'Sec-Fetch-Site': 'none',
-            'Sec-Fetch-Mode': 'navigate',
-            'Sec-Fetch-User': '?1',
-            'Sec-Fetch-Dest': 'document',
-        };
-        callback({ requestHeaders: headers });
-    });
 
     // Apply initial settings
     await proxyService.apply();
@@ -1513,6 +1476,12 @@ function setupTranslationHandlers() {
 
 // setup audio event handler for track updates
 function setupAudioHandler() {
+    ipcMain.on('soundcloud:captcha', (event, url: unknown) => {
+        if (!isTrustedSoundCloudSender(event)) return;
+        if (typeof url !== 'string' || !url.startsWith('https://geo.captcha-delivery.com/')) return;
+        openCaptchaWindow(url);
+    });
+
     ipcMain.on('soundcloud:track-update', async (event, payload: unknown) => {
         if (!isTrustedSoundCloudSender(event)) {
             console.warn('Rejected track update from untrusted sender');
