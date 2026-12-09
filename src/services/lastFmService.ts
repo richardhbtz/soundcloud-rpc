@@ -45,6 +45,8 @@ function generateApiSignature(params: Record<string, string>, secret: string): s
     return crypto.createHash('md5').update(sorted, 'utf8').digest('hex');
 }
 
+const REQUEST_TIMEOUT_MS = 10_000;
+
 export class LastFmService {
     private isAuthenticating: boolean = false;
     private readonly window: BrowserView;
@@ -80,6 +82,7 @@ export class LastFmService {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: new URLSearchParams({ ...payload, api_sig: apiSig, format: 'json' }),
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
             });
             return await response.json();
         } catch (error) {
@@ -92,13 +95,18 @@ export class LastFmService {
         const secret = this.store.get('lastFmSecret') as string;
         const apiSig = generateApiSignature({ method: 'auth.getSession', api_key, token }, secret);
 
-        const res = await fetch(
-            `https://ws.audioscrobbler.com/2.0/?method=auth.getSession&api_key=${api_key}&token=${token}&api_sig=${apiSig}&format=json`,
-        );
-        const data = await res.json();
+        try {
+            const res = await fetch(
+                `https://ws.audioscrobbler.com/2.0/?method=auth.getSession&api_key=${api_key}&token=${token}&api_sig=${apiSig}&format=json`,
+                { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+            );
+            const data = await res.json();
 
-        if (data.error) return console.error(data.message);
-        this.store.set('lastFmSessionKey', data.session.key);
+            if (data.error) return console.error(data.message);
+            this.store.set('lastFmSessionKey', data.session.key);
+        } catch (error) {
+            console.error('Last.fm auth.getSession error:', error);
+        }
     }
 
     public async authenticate(): Promise<void> {
