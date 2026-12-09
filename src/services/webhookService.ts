@@ -118,6 +118,7 @@ export class WebhookService {
                 headers: {
                     'Content-Type': 'application/json',
                 },
+                signal: AbortSignal.timeout(10_000),
                 body: JSON.stringify({
                     timestamp: new Date().toISOString(),
                     ...trackData,
